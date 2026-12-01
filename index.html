@@ -113,6 +113,12 @@ async function iniciar() {
     const parametros = new URLSearchParams(location.search);
     nonce = parametros.get("nonce");
 
+    const origenPanel = parametros.get("parentOrigin");
+
+    if (!origenPanel || origenPanel !== "https://script.google.com") {
+      throw new Error("Origen del panel administrativo no autorizado.");
+    }
+
     if (!nonce || nonce.length < 20) {
       throw new Error("Solicitud de cámara no válida. Regresa al panel administrativo.");
     }
@@ -204,7 +210,7 @@ async function capturarRostro() {
       tipo: "EXPENDIO_BIMBO_ROSTRO",
       nonce: nonce,
       descriptor: descriptor
-    }, "*");
+    }, origenPanel);
 
     estado.textContent =
       "Plantilla enviada. Puedes regresar al panel administrativo.";
