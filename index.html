@@ -7,7 +7,9 @@
   <title>Registro facial | Expendio Bimbo</title>
 
   <style>
-    * { box-sizing: border-box; }
+    * {
+      box-sizing: border-box;
+    }
 
     body {
       margin: 0;
@@ -27,12 +29,15 @@
       box-shadow: 0 4px 18px #123B7315;
     }
 
-    h1 { margin-bottom: 8px; }
+    h1 {
+      margin-bottom: 8px;
+    }
 
     video {
       display: block;
       width: 100%;
       max-width: 480px;
+      min-height: 150px;
       margin: 20px auto;
       border-radius: 12px;
       background: #123B73;
@@ -108,28 +113,80 @@ let origenPanel = null;
 let ocupado = false;
 
 
+/************************************************************
+ VALIDAR SOLICITUD Y ORIGEN DEL PANEL
+************************************************************/
+
+function validarSolicitud() {
+
+  const parametros = new URLSearchParams(window.location.search);
+
+  nonce = parametros.get("nonce");
+
+  const origenRecibido = parametros.get("parentOrigin");
+
+  if (!nonce || !/^[a-f0-9]{64}$/i.test(nonce)) {
+    throw new Error("Solicitud de cámara no válida.");
+  }
+
+  if (!origenRecibido) {
+    throw new Error("No se recibió el origen del panel administrativo.");
+  }
+
+  let urlPanel;
+
+  try {
+    urlPanel = new URL(origenRecibido);
+  } catch (error) {
+    throw new Error("La dirección del panel administrativo no es válida.");
+  }
+
+  const dominio = urlPanel.hostname.toLowerCase();
+
+  const dominioAutorizado =
+    dominio === "script.google.com" ||
+    dominio === "script.googleusercontent.com" ||
+    dominio.endsWith(".script.googleusercontent.com") ||
+    dominio.endsWith("-script.googleusercontent.com");
+
+  if (
+    urlPanel.protocol !== "https:" ||
+    !dominioAutorizado
+  ) {
+    throw new Error(
+      "Origen del panel administrativo no autorizado: " + dominio
+    );
+  }
+
+  origenPanel = urlPanel.origin;
+
+  if (!window.opener || window.opener.closed) {
+    throw new Error("No se encontró el panel administrativo.");
+  }
+
+}
+
+
+/************************************************************
+ CARGAR CÁMARA Y MODELOS
+************************************************************/
+
 async function iniciar() {
 
   try {
 
-    const parametros = new URLSearchParams(location.search);
-
-    nonce = parametros.get("nonce");
-    origenPanel = parametros.get("parentOrigin");
-
-    if (!nonce || nonce.length !== 64) {
-      throw new Error("Solicitud de cámara no válida.");
-    }
-
-    if (origenPanel !== "https://script.google.com") {
-      throw new Error("Origen del panel administrativo no autorizado.");
-    }
-
-    if (!window.opener || window.opener.closed) {
-      throw new Error("No se encontró el panel administrativo.");
-    }
+    validarSolicitud();
 
     estado.textContent = "Solicitando acceso a la cámara...";
+
+    if (
+      !navigator.mediaDevices ||
+      !navigator.mediaDevices.getUserMedia
+    ) {
+      throw new Error(
+        "El navegador no permite acceder a la cámara."
+      );
+    }
 
     flujoCamara = await navigator.mediaDevices.getUserMedia({
       video: true,
@@ -137,6 +194,7 @@ async function iniciar() {
     });
 
     video.srcObject = flujoCamara;
+
     await video.play();
 
     estado.textContent =
@@ -157,6 +215,7 @@ async function iniciar() {
     ]);
 
     modelosCargados = true;
+
     boton.disabled = false;
 
     estado.textContent =
@@ -165,22 +224,28 @@ async function iniciar() {
   } catch (error) {
 
     boton.disabled = true;
+
     detenerCamara();
 
     estado.textContent = "Error: " + error.message;
 
-    console.error(error);
+    console.error("Error de cámara:", error);
 
   }
 
 }
 
 
+/************************************************************
+ CAPTURAR ROSTRO
+************************************************************/
+
 async function capturarRostro() {
 
   if (ocupado) return;
 
   ocupado = true;
+
   boton.disabled = true;
 
   try {
@@ -202,67 +267,96 @@ async function capturarRostro() {
       )
 
       .withFaceLandmarks()
+
       .withFaceDescriptors();
 
+
     if (detecciones.length === 0) {
+
       throw new Error(
         "No se detectó ningún rostro. Intenta nuevamente."
       );
+
     }
 
+
     if (detecciones.length > 1) {
+
       throw new Error(
         "Debe aparecer una sola persona frente a la cámara."
       );
+
     }
+
 
     const descriptor =
       Array.from(detecciones[0].descriptor);
+
 
     if (
       descriptor.length !== 128 ||
       !descriptor.every(Number.isFinite)
     ) {
+
       throw new Error("La plantilla facial no es válida.");
+
     }
 
+
     if (!window.opener || window.opener.closed) {
-      throw new Error("El panel administrativo ya no está disponible.");
+
+      throw new Error(
+        "El panel administrativo ya no está disponible."
+      );
+
     }
+
 
     estado.textContent =
       "Enviando plantilla al panel administrativo...";
 
+
     window.opener.postMessage({
 
       tipo: "EXPENDIO_BIMBO_ROSTRO",
+
       nonce: nonce,
+
       descriptor: descriptor
 
     }, origenPanel);
 
+
     estado.textContent =
       "Plantilla enviada. Regresando al panel administrativo...";
 
+
     detenerCamara();
+
 
     setTimeout(function() {
       window.close();
     }, 1200);
 
+
   } catch (error) {
 
     estado.textContent = "Error: " + error.message;
 
-    console.error(error);
+    console.error("Error al capturar rostro:", error);
 
     ocupado = false;
+
     boton.disabled = false;
 
   }
 
 }
 
+
+/************************************************************
+ DETENER CÁMARA
+************************************************************/
 
 function detenerCamara() {
 
@@ -282,6 +376,11 @@ function detenerCamara() {
 
 
 window.addEventListener("beforeunload", detenerCamara);
+
+
+/************************************************************
+ INICIAR APLICACIÓN
+************************************************************/
 
 iniciar();
 
