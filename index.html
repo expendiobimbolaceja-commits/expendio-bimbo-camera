@@ -66,7 +66,7 @@
     #estado {
       margin-top: 18px;
       font-weight: bold;
-      min-height: 45px;
+      min-height: 55px;
       white-space: pre-wrap;
       line-height: 1.5;
     }
@@ -74,6 +74,15 @@
     .nota {
       color: #64748B;
       font-size: 13px;
+    }
+
+    .paso {
+      background: #EAF3FF;
+      border: 1px solid #C8DCF5;
+      padding: 12px;
+      border-radius: 9px;
+      margin-top: 15px;
+      font-size: 14px;
     }
   </style>
 </head>
@@ -91,14 +100,18 @@
   <video id="video" autoplay muted playsinline></video>
 
   <button id="btnCapturar" onclick="capturarRostro()" disabled>
-    Capturar rostro
+    Iniciar verificación facial
   </button>
 
   <div id="estado">Preparando cámara...</div>
 
+  <div class="paso" id="instruccion">
+    Espera las instrucciones de la prueba de vida.
+  </div>
+
   <p class="nota">
-    Ubica una sola persona frente a la cámara.
-    Mantén el rostro visible y mira hacia el frente.
+    Debe aparecer una sola persona. Mantén tu rostro visible,
+    evita movimientos bruscos y utiliza buena iluminación.
   </p>
 
 </div>
@@ -113,6 +126,7 @@ const URL_MODELOS =
 const video = document.getElementById("video");
 const estado = document.getElementById("estado");
 const boton = document.getElementById("btnCapturar");
+const instruccion = document.getElementById("instruccion");
 
 const parametros = new URLSearchParams(window.location.search);
 
@@ -126,7 +140,26 @@ let ocupado = false;
 
 
 /************************************************************
- VALIDAR SOLICITUD Y ORIGEN DEL PANEL
+ UTILIDADES
+************************************************************/
+
+function esperar(ms) {
+  return new Promise(function(resolve) {
+    setTimeout(resolve, ms);
+  });
+}
+
+function mostrar(texto) {
+  estado.textContent = texto;
+}
+
+function mostrarInstruccion(texto) {
+  instruccion.textContent = texto;
+}
+
+
+/************************************************************
+ VALIDAR SOLICITUD Y ORIGEN
 ************************************************************/
 
 function validarSolicitud() {
@@ -164,7 +197,7 @@ function validarSolicitud() {
   }
 
   if (!window.opener || window.opener.closed) {
-    throw new Error("No se encontró la pantalla que solicitó la cámara.");
+    throw new Error("No se encontró la pantalla principal.");
   }
 
   origenPanel = urlPanel.origin;
@@ -177,7 +210,7 @@ function validarSolicitud() {
 
 
 /************************************************************
- INICIAR CÁMARA Y MODELOS
+ INICIAR CÁMARA
 ************************************************************/
 
 async function iniciar() {
@@ -191,10 +224,14 @@ async function iniciar() {
         ? "Control de asistencia"
         : "Registro biométrico de empleados";
 
-    estado.textContent = "Solicitando acceso a la cámara...";
+    mostrar("Solicitando acceso a la cámara...");
 
     flujoCamara = await navigator.mediaDevices.getUserMedia({
-      video: true,
+      video: {
+        facingMode: "user",
+        width: { ideal: 640 },
+        height: { ideal: 480 }
+      },
       audio: false
     });
 
@@ -202,7 +239,7 @@ async function iniciar() {
 
     await video.play();
 
-    estado.textContent = "Cámara activa. Cargando reconocimiento facial...";
+    mostrar("Cámara activa. Cargando reconocimiento facial...");
 
     if (typeof faceapi === "undefined") {
       throw new Error("No se pudo cargar la biblioteca facial.");
@@ -222,13 +259,13 @@ async function iniciar() {
 
     boton.disabled = false;
 
-    boton.textContent =
-      modo === "asistencia"
-        ? "Identificar y continuar"
-        : "Capturar rostro";
+    boton.textContent = "Iniciar prueba de vida";
 
-    estado.textContent =
-      "Cámara lista. Ubica una sola persona frente a ella.";
+    mostrar("Cámara lista. Presiona el botón para comenzar.");
+
+    mostrarInstruccion(
+      "Primero verificaremos que haya una persona frente a la cámara."
+    );
 
   } catch (error) {
 
@@ -236,9 +273,9 @@ async function iniciar() {
 
     boton.disabled = true;
 
-    estado.textContent = "Error: " + error.message;
+    mostrar("Error: " + error.message);
 
-    console.error("Error de cámara:", error);
+    console.error(error);
 
   }
 
@@ -246,7 +283,343 @@ async function iniciar() {
 
 
 /************************************************************
- CAPTURAR Y ENVIAR ROSTRO
+ DETECTAR UN SOLO ROSTRO
+************************************************************/
+
+async function detectarRostro() {
+
+  const resultados = await faceapi
+
+    .detectAllFaces(
+      video,
+      new faceapi.TinyFaceDetectorOptions({
+        inputSize: 416,
+        scoreThreshold: 0.5
+      })
+    )
+
+    .withFaceLandmarks();
+
+  if (resultados.length === 0) {
+    throw new Error("No se detectó el rostro. Mira hacia la cámara.");
+  }
+
+  if (resultados.length > 1) {
+    throw new Error("Debe aparecer una sola persona.");
+  }
+
+  return resultados[0];
+
+}
+
+
+/************************************************************
+ CALCULAR APERTURA DE LOS OJOS
+************************************************************/
+
+function distanciaPuntos(a, b) {
+
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+
+  return Math.sqrt(dx * dx + dy * dy);
+
+}
+
+function calcularEAR(puntos) {
+
+  const vertical1 = distanciaPuntos(puntos[1], puntos[5]);
+  const vertical2 = distanciaPuntos(puntos[2], puntos[4]);
+  const horizontal = distanciaPuntos(puntos[0], puntos[3]);
+
+  if (horizontal === 0) return 0;
+
+  return (vertical1 + vertical2) / (2 * horizontal);
+
+}
+
+function obtenerEAR(landmarks) {
+
+  const puntos = landmarks.positions;
+
+  const ojoIzquierdo = puntos.slice(36, 42);
+  const ojoDerecho = puntos.slice(42, 48);
+
+  return (
+    calcularEAR(ojoIzquierdo) +
+    calcularEAR(ojoDerecho)
+  ) / 2;
+
+}
+
+
+/************************************************************
+ MEDIR MOVIMIENTO HORIZONTAL DE LA CABEZA
+************************************************************/
+
+function obtenerPosicionNariz(deteccion) {
+
+  const puntos = deteccion.landmarks.positions;
+  const nariz = puntos[30];
+
+  const caja = deteccion.detection.box;
+
+  return (
+    (nariz.x - (caja.x + caja.width / 2)) /
+    caja.width
+  );
+
+}
+
+
+/************************************************************
+ ESPERAR UN ROSTRO FRONTAL
+************************************************************/
+
+async function obtenerPosicionInicial() {
+
+  mostrar("Coloca el rostro de frente...");
+
+  mostrarInstruccion(
+    "Mira directamente hacia la cámara y mantén la cabeza recta."
+  );
+
+  const inicio = Date.now();
+
+  let posiciones = [];
+
+  while (Date.now() - inicio < 12000) {
+
+    const deteccion = await detectarRostro();
+
+    const posicion = obtenerPosicionNariz(deteccion);
+
+    posiciones.push(posicion);
+
+    if (posiciones.length > 5) {
+      posiciones.shift();
+    }
+
+    if (posiciones.length === 5) {
+
+      const promedio =
+        posiciones.reduce((a, b) => a + b, 0) / posiciones.length;
+
+      const variacion = Math.max(
+        ...posiciones.map(function(p) {
+          return Math.abs(p - promedio);
+        })
+      );
+
+      if (variacion < 0.025) {
+        return promedio;
+      }
+
+    }
+
+    await esperar(180);
+
+  }
+
+  throw new Error("No se pudo establecer una posición frontal estable.");
+
+}
+
+
+/************************************************************
+ PRUEBA DE PARPADEO
+************************************************************/
+
+async function comprobarParpadeo() {
+
+  mostrar("Prueba de parpadeo");
+
+  mostrarInstruccion(
+    "PARPADEA una vez y vuelve a abrir los ojos."
+  );
+
+  const inicio = Date.now();
+
+  let ojosAbiertos = false;
+  let ojosCerrados = false;
+
+  while (Date.now() - inicio < 15000) {
+
+    const deteccion = await detectarRostro();
+
+    const ear = obtenerEAR(deteccion.landmarks);
+
+    if (ear > 0.23 && !ojosCerrados) {
+      ojosAbiertos = true;
+    }
+
+    if (ojosAbiertos && ear < 0.19) {
+      ojosCerrados = true;
+    }
+
+    if (ojosCerrados && ear > 0.23) {
+
+      mostrar("Parpadeo detectado correctamente.");
+
+      return true;
+
+    }
+
+    await esperar(150);
+
+  }
+
+  throw new Error(
+    "No detectamos el parpadeo. Intenta nuevamente con buena iluminación."
+  );
+
+}
+
+
+/************************************************************
+ PRUEBA DE MOVIMIENTO DE CABEZA
+************************************************************/
+
+async function comprobarMovimiento(posicionInicial) {
+
+  mostrar("Prueba de movimiento de cabeza");
+
+  mostrarInstruccion(
+    "GIRA ligeramente la cabeza hacia un lado y luego regresa al frente."
+  );
+
+  const inicio = Date.now();
+
+  let movimientoDetectado = false;
+
+  while (Date.now() - inicio < 15000) {
+
+    const deteccion = await detectarRostro();
+
+    const posicion = obtenerPosicionNariz(deteccion);
+
+    const diferencia = Math.abs(
+      posicion - posicionInicial
+    );
+
+    if (diferencia > 0.12) {
+
+      movimientoDetectado = true;
+
+    }
+
+    if (movimientoDetectado && diferencia < 0.055) {
+
+      mostrar("Movimiento de cabeza detectado correctamente.");
+
+      return true;
+
+    }
+
+    await esperar(180);
+
+  }
+
+  throw new Error(
+    "No detectamos el movimiento. Gira un poco más y regresa al frente."
+  );
+
+}
+
+
+/************************************************************
+ PRUEBA DE VIDA CON ORDEN ALEATORIO
+************************************************************/
+
+async function ejecutarPruebaVida() {
+
+  mostrar("Preparando prueba de vida...");
+
+  const posicionInicial = await obtenerPosicionInicial();
+
+  const pruebas = [
+    "parpadeo",
+    "movimiento"
+  ];
+
+  // Orden aleatorio en cada intento.
+  if (Math.random() >= 0.5) {
+    pruebas.reverse();
+  }
+
+  for (let i = 0; i < pruebas.length; i++) {
+
+    if (pruebas[i] === "parpadeo") {
+
+      await comprobarParpadeo();
+
+    } else {
+
+      await comprobarMovimiento(posicionInicial);
+
+    }
+
+    await esperar(700);
+
+  }
+
+  mostrar("Prueba de vida completada.");
+
+  mostrarInstruccion(
+    "Mantén el rostro de frente para completar la captura."
+  );
+
+  return true;
+
+}
+
+
+/************************************************************
+ CAPTURAR DESCRIPTOR DESPUÉS DE LA PRUEBA
+************************************************************/
+
+async function obtenerDescriptorFinal() {
+
+  mostrar("Capturando rostro...");
+
+  const detecciones = await faceapi
+
+    .detectAllFaces(
+      video,
+      new faceapi.TinyFaceDetectorOptions({
+        inputSize: 416,
+        scoreThreshold: 0.5
+      })
+    )
+
+    .withFaceLandmarks()
+
+    .withFaceDescriptors();
+
+  if (detecciones.length !== 1) {
+    throw new Error(
+      "Se necesita exactamente un rostro para finalizar."
+    );
+  }
+
+  const descriptor = Array.from(
+    detecciones[0].descriptor
+  );
+
+  if (
+    descriptor.length !== 128 ||
+    !descriptor.every(Number.isFinite)
+  ) {
+    throw new Error("El descriptor facial no es válido.");
+  }
+
+  return descriptor;
+
+}
+
+
+/************************************************************
+ CAPTURAR Y ENVIAR
 ************************************************************/
 
 async function capturarRostro() {
@@ -262,44 +635,21 @@ async function capturarRostro() {
       throw new Error("La cámara todavía no está preparada.");
     }
 
-    estado.textContent = "Analizando rostro...";
+    // Ejecutar pruebas de vida.
+    await ejecutarPruebaVida();
 
-    const detecciones = await faceapi
-
-      .detectAllFaces(
-        video,
-        new faceapi.TinyFaceDetectorOptions({
-          inputSize: 416,
-          scoreThreshold: 0.5
-        })
-      )
-
-      .withFaceLandmarks()
-
-      .withFaceDescriptors();
-
-    if (detecciones.length === 0) {
-      throw new Error("No se detectó ningún rostro. Intenta nuevamente.");
-    }
-
-    if (detecciones.length > 1) {
-      throw new Error("Debe aparecer una sola persona frente a la cámara.");
-    }
-
-    const descriptor = Array.from(detecciones[0].descriptor);
-
-    if (
-      descriptor.length !== 128 ||
-      !descriptor.every(Number.isFinite)
-    ) {
-      throw new Error("El descriptor facial no es válido.");
-    }
+    // Capturar descriptor solamente después de las pruebas.
+    const descriptor = await obtenerDescriptorFinal();
 
     if (!window.opener || window.opener.closed) {
       throw new Error("La pantalla principal ya no está disponible.");
     }
 
-    estado.textContent = "Enviando información al sistema...";
+    mostrar("Enviando información al sistema...");
+
+    mostrarInstruccion(
+      "Verificación completada. Espera la respuesta del sistema."
+    );
 
     window.opener.postMessage({
 
@@ -309,24 +659,34 @@ async function capturarRostro() {
 
       nonce: nonce,
 
-      descriptor: descriptor
+      descriptor: descriptor,
+
+      pruebaVida: true,
+
+      pruebasCompletadas: [
+        "PARPADEO",
+        "MOVIMIENTO_CABEZA"
+      ]
 
     }, origenPanel);
 
-    estado.textContent =
-      "Rostro enviado correctamente. Puedes regresar a la pantalla anterior.";
+    mostrar("Rostro enviado correctamente.");
 
     detenerCamara();
 
     setTimeout(function() {
       window.close();
-    }, 1000);
+    }, 1200);
 
   } catch (error) {
 
-    estado.textContent = "Error: " + error.message;
+    mostrar("Verificación no completada: " + error.message);
 
-    console.error("Error al capturar rostro:", error);
+    mostrarInstruccion(
+      "Intenta nuevamente. Asegúrate de tener buena iluminación."
+    );
+
+    console.error("Prueba facial:", error);
 
     ocupado = false;
     boton.disabled = false;
