@@ -354,6 +354,7 @@ function calcularEAR(puntos) {
 
 }
 
+
 function obtenerEAR(landmarks) {
 
   const puntos = landmarks.positions;
@@ -364,16 +365,14 @@ function obtenerEAR(landmarks) {
   const earIzquierdo = calcularEAR(ojoIzquierdo);
   const earDerecho = calcularEAR(ojoDerecho);
 
-  if (
-    !Number.isFinite(earIzquierdo) ||
-    !Number.isFinite(earDerecho)
-  ) {
-    return 0;
-  }
-
-  return (earIzquierdo + earDerecho) / 2;
+  return {
+    izquierdo: earIzquierdo,
+    derecho: earDerecho,
+    promedio: (earIzquierdo + earDerecho) / 2
+  };
 
 }
+
 
 
 /************************************************************
@@ -453,104 +452,115 @@ async function obtenerPosicionInicial() {
  PRUEBA DE PARPADEO CON CALIBRACIÓN
 ************************************************************/
 
+
 async function comprobarParpadeo() {
 
-  mostrar("Calibrando apertura de los ojos...");
+  mostrar("Calibrando tus ojos...");
 
   mostrarInstruccion(
-    "Mira al frente con los ojos abiertos durante unos segundos."
+    "Mantén los ojos abiertos y mira directamente a la cámara."
   );
 
   const muestras = [];
-
   const inicioCalibracion = Date.now();
 
   while (Date.now() - inicioCalibracion < 2500) {
 
     const deteccion = await detectarRostro();
+    const valores = obtenerEAR(deteccion.landmarks);
 
-    const ear = obtenerEAR(deteccion.landmarks);
-
-    if (ear > 0.10 && ear < 0.60) {
-      muestras.push(ear);
+    if (
+      Number.isFinite(valores.promedio) &&
+      valores.promedio > 0.05
+    ) {
+      muestras.push(valores.promedio);
     }
 
     medidor.textContent =
-      "Calibración de apertura: " + ear.toFixed(3);
+      "Ojo izquierdo: " + valores.izquierdo.toFixed(3) +
+      " | Ojo derecho: " + valores.derecho.toFixed(3) +
+      " | Promedio: " + valores.promedio.toFixed(3);
 
-    await esperar(100);
-
+    await esperar(50);
   }
 
-  if (muestras.length < 8) {
-    throw new Error(
-      "No pudimos calibrar los ojos. Mejora la iluminación y mira de frente."
-    );
+  if (muestras.length < 10) {
+    throw new Error("No se pudieron calibrar tus ojos.");
   }
 
-  const promedioAbierto =
-    muestras.reduce((a, b) => a + b, 0) / muestras.length;
+  muestras.sort((a, b) => a - b);
 
-  const umbralCerrado = Math.max(
-    0.10,
-    promedioAbierto * 0.72
-  );
+  const referencia = muestras[
+    Math.floor(muestras.length / 2)
+  ];
 
-  const umbralAbierto = promedioAbierto * 0.88;
+  const umbralCerrado = referencia * 0.75;
+  const umbralAbierto = referencia * 0.88;
 
-  mostrar("Prueba de parpadeo");
+  console.log("Referencia ojos abiertos:", referencia);
+  console.log("Umbral cerrado:", umbralCerrado);
+  console.log("Umbral abierto:", umbralAbierto);
+
+  mostrar("Ahora realiza un parpadeo.");
 
   mostrarInstruccion(
-    "Ahora parpadea naturalmente una vez."
+    "Cierra y abre los ojos naturalmente una vez."
   );
 
-  const inicio = Date.now();
+  let detectoCierre = false;
+  let tiempoCierre = 0;
 
-  let cerrado = false;
-  let tiempoCerrado = 0;
+  const inicioPrueba = Date.now();
 
-  while (Date.now() - inicio < 20000) {
+  while (Date.now() - inicioPrueba < 20000) {
 
     const deteccion = await detectarRostro();
+    const valores = obtenerEAR(deteccion.landmarks);
 
-    const ear = obtenerEAR(deteccion.landmarks);
+    const ear = valores.promedio;
 
     medidor.textContent =
-      "Apertura de ojos: " + ear.toFixed(3) +
-      " | Referencia: " + promedioAbierto.toFixed(3);
+      "Izquierdo: " + valores.izquierdo.toFixed(3) +
+      " | Derecho: " + valores.derecho.toFixed(3) +
+      " | Promedio: " + ear.toFixed(3) +
+      " | Cierre: " + umbralCerrado.toFixed(3);
+
+    console.log({
+      izquierdo: valores.izquierdo,
+      derecho: valores.derecho,
+      promedio: ear,
+      umbralCerrado: umbralCerrado,
+      umbralAbierto: umbralAbierto
+    });
 
     if (ear < umbralCerrado) {
 
-      if (!cerrado) {
-        tiempoCerrado = Date.now();
+      if (!detectoCierre) {
+        detectoCierre = true;
+        tiempoCierre = Date.now();
+        mostrar("Cierre de ojos detectado. Ábrelos nuevamente.");
       }
 
-      cerrado = true;
-
-    }
-
-    if (
-      cerrado &&
+    } else if (
+      detectoCierre &&
       ear > umbralAbierto &&
-      Date.now() - tiempoCerrado >= 50
+      Date.now() - tiempoCierre >= 30
     ) {
 
-      mostrar("¡Parpadeo detectado correctamente!");
+      mostrar("¡Parpadeo reconocido!");
 
       mostrarInstruccion(
-        "Prueba de parpadeo superada."
+        "Parpadeo completado correctamente."
       );
 
       return true;
-
     }
 
-    await esperar(100);
-
+    await esperar(50);
   }
 
   throw new Error(
-    "No se detectó el parpadeo. Intenta nuevamente mirando de frente."
+    "No se detectó el parpadeo. Revisa los valores de apertura de los ojos."
   );
 
 }
