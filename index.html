@@ -1,0 +1,97 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cámara | Expendio Bimbo</title>
+
+  <style>
+    body {
+      margin: 0;
+      padding: 25px;
+      font-family: Arial, sans-serif;
+      background: #eef4fb;
+      color: #123B73;
+      text-align: center;
+    }
+
+    .contenedor {
+      max-width: 600px;
+      margin: 30px auto;
+      padding: 25px;
+      background: white;
+      border-radius: 16px;
+      box-shadow: 0 4px 18px #00000015;
+    }
+
+    h1 { color: #123B73; }
+
+    video {
+      width: 100%;
+      max-width: 480px;
+      border-radius: 12px;
+      background: #172b45;
+      margin-top: 15px;
+    }
+
+    button {
+      background: #1769aa;
+      color: white;
+      border: none;
+      padding: 14px 24px;
+      border-radius: 9px;
+      font-size: 16px;
+      cursor: pointer;
+      margin-top: 18px;
+    }
+
+    #estado {
+      margin-top: 18px;
+      font-weight: bold;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="contenedor">
+    <h1>Expendio Bimbo</h1>
+    <p>Prueba de cámara para el sistema de asistencia</p>
+
+    <video id="video" autoplay muted playsinline></video>
+
+    <br>
+
+    <button onclick="activarCamara()">Activar cámara</button>
+
+    <div id="estado">Cámara pendiente de activación</div>
+  </div>
+
+  <script>
+    let flujoCamara = null;
+
+    async function activarCamara() {
+      const estado = document.getElementById("estado");
+      const video = document.getElementById("video");
+
+      try {
+        estado.textContent = "Solicitando acceso a la cámara...";
+
+        flujoCamara = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: false
+        });
+
+        video.srcObject = flujoCamara;
+        await video.play();
+
+        estado.textContent = "Cámara activada correctamente.";
+
+      } catch (error) {
+        estado.textContent = "Error al activar la cámara: " + error.message;
+        console.error(error);
+      }
+    }
+  </script>
+</body>
+</html>
