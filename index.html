@@ -1,97 +1,242 @@
-
 <!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cámara | Expendio Bimbo</title>
+  <title>Registro facial | Expendio Bimbo</title>
 
   <style>
+    * { box-sizing: border-box; }
+
     body {
       margin: 0;
-      padding: 25px;
+      padding: 20px;
       font-family: Arial, sans-serif;
-      background: #eef4fb;
+      background: #F3F7FC;
       color: #123B73;
       text-align: center;
     }
 
     .contenedor {
       max-width: 600px;
-      margin: 30px auto;
+      margin: 25px auto;
       padding: 25px;
       background: white;
-      border-radius: 16px;
-      box-shadow: 0 4px 18px #00000015;
+      border-radius: 15px;
+      box-shadow: 0 4px 18px #123B7315;
     }
 
-    h1 { color: #123B73; }
+    h1 { margin-bottom: 8px; }
 
     video {
+      display: block;
       width: 100%;
       max-width: 480px;
+      margin: 20px auto;
       border-radius: 12px;
-      background: #172b45;
-      margin-top: 15px;
+      background: #123B73;
+      transform: scaleX(-1);
     }
 
     button {
-      background: #1769aa;
+      background: #1769C2;
       color: white;
-      border: none;
-      padding: 14px 24px;
-      border-radius: 9px;
+      border: 0;
+      padding: 14px 22px;
+      border-radius: 8px;
       font-size: 16px;
+      font-weight: bold;
       cursor: pointer;
-      margin-top: 18px;
+    }
+
+    button:disabled {
+      opacity: .5;
+      cursor: not-allowed;
     }
 
     #estado {
       margin-top: 18px;
       font-weight: bold;
+      min-height: 40px;
+    }
+
+    .nota {
+      color: #64748B;
+      font-size: 13px;
     }
   </style>
 </head>
 
 <body>
-  <div class="contenedor">
-    <h1>Expendio Bimbo</h1>
-    <p>Prueba de cámara para el sistema de asistencia</p>
 
-    <video id="video" autoplay muted playsinline></video>
+<div class="contenedor">
 
-    <br>
+  <h1>EXPENDIO BIMBO</h1>
+  <p>Registro biométrico de empleados</p>
 
-    <button onclick="activarCamara()">Activar cámara</button>
+  <video id="video" autoplay muted playsinline></video>
 
-    <div id="estado">Cámara pendiente de activación</div>
-  </div>
+  <button id="btnCapturar" onclick="capturarRostro()">
+    Capturar rostro
+  </button>
 
-  <script>
-    let flujoCamara = null;
+  <div id="estado">Preparando cámara...</div>
 
-    async function activarCamara() {
-      const estado = document.getElementById("estado");
-      const video = document.getElementById("video");
+  <p class="nota">
+    Ubica una sola persona frente a la cámara.
+  </p>
 
-      try {
-        estado.textContent = "Solicitando acceso a la cámara...";
+</div>
 
-        flujoCamara = await navigator.mediaDevices.getUserMedia({
-          video: true,
-          audio: false
-        });
+<script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
 
-        video.srcObject = flujoCamara;
-        await video.play();
+<script>
+const URL_MODELOS =
+  "https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js@master/weights";
 
-        estado.textContent = "Cámara activada correctamente.";
+const video = document.getElementById("video");
+const estado = document.getElementById("estado");
+const boton = document.getElementById("btnCapturar");
 
-      } catch (error) {
-        estado.textContent = "Error al activar la cámara: " + error.message;
-        console.error(error);
-      }
+let flujoCamara = null;
+let modelosCargados = false;
+let nonce = null;
+let ocupado = false;
+
+function mostrarError(error) {
+  estado.textContent = "Error: " + error.message;
+  console.error(error);
+}
+
+async function iniciar() {
+  try {
+    const parametros = new URLSearchParams(location.search);
+    nonce = parametros.get("nonce");
+
+    if (!nonce || nonce.length < 20) {
+      throw new Error("Solicitud de cámara no válida. Regresa al panel administrativo.");
     }
-  </script>
+
+    if (!window.opener || window.opener.closed) {
+      throw new Error("No se encontró el panel administrativo que abrió esta ventana.");
+    }
+
+    estado.textContent = "Solicitando permiso para utilizar la cámara...";
+
+    flujoCamara = await navigator.mediaDevices.getUserMedia({
+      video: true,
+      audio: false
+    });
+
+    video.srcObject = flujoCamara;
+    await video.play();
+
+    estado.textContent = "Cámara activa. Cargando reconocimiento facial...";
+
+    if (typeof faceapi === "undefined") {
+      throw new Error("No se pudo cargar la librería facial.");
+    }
+
+    await Promise.all([
+      faceapi.nets.tinyFaceDetector.loadFromUri(URL_MODELOS),
+      faceapi.nets.faceLandmark68Net.loadFromUri(URL_MODELOS),
+      faceapi.nets.faceRecognitionNet.loadFromUri(URL_MODELOS)
+    ]);
+
+    modelosCargados = true;
+    boton.disabled = false;
+
+    estado.textContent = "Cámara lista. Puedes capturar el rostro.";
+
+  } catch (error) {
+    boton.disabled = true;
+    detenerCamara();
+    mostrarError(error);
+  }
+}
+
+async function capturarRostro() {
+  if (ocupado) return;
+
+  ocupado = true;
+  boton.disabled = true;
+
+  try {
+    if (!modelosCargados || !flujoCamara) {
+      throw new Error("La cámara todavía no está preparada.");
+    }
+
+    estado.textContent = "Analizando rostro...";
+
+    const detecciones = await faceapi
+      .detectAllFaces(
+        video,
+        new faceapi.TinyFaceDetectorOptions({
+          inputSize: 416,
+          scoreThreshold: 0.5
+        })
+      )
+      .withFaceLandmarks()
+      .withFaceDescriptors();
+
+    if (detecciones.length === 0) {
+      throw new Error("No se detectó ningún rostro. Intenta nuevamente.");
+    }
+
+    if (detecciones.length > 1) {
+      throw new Error("Debe aparecer una sola persona frente a la cámara.");
+    }
+
+    const descriptor = Array.from(detecciones[0].descriptor);
+
+    if (descriptor.length !== 128 ||
+        !descriptor.every(Number.isFinite)) {
+      throw new Error("La plantilla facial no es válida.");
+    }
+
+    estado.textContent = "Enviando plantilla al panel administrativo...";
+
+    if (!window.opener || window.opener.closed) {
+      throw new Error("El panel administrativo ya no está disponible.");
+    }
+
+    window.opener.postMessage({
+      tipo: "EXPENDIO_BIMBO_ROSTRO",
+      nonce: nonce,
+      descriptor: descriptor
+    }, "*");
+
+    estado.textContent =
+      "Plantilla enviada. Puedes regresar al panel administrativo.";
+
+    detenerCamara();
+
+    setTimeout(function() {
+      window.close();
+    }, 1200);
+
+  } catch (error) {
+    mostrarError(error);
+    ocupado = false;
+    boton.disabled = false;
+  }
+}
+
+function detenerCamara() {
+  if (flujoCamara) {
+    flujoCamara.getTracks().forEach(function(track) {
+      track.stop();
+    });
+    flujoCamara = null;
+  }
+
+  video.srcObject = null;
+}
+
+window.addEventListener("beforeunload", detenerCamara);
+
+iniciar();
+</script>
+
 </body>
 </html>
