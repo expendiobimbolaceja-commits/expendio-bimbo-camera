@@ -84,6 +84,14 @@
       margin-top: 15px;
       font-size: 14px;
     }
+
+    .medidor {
+      margin-top: 12px;
+      padding: 10px;
+      background: #F3F7FC;
+      border-radius: 8px;
+      font-size: 13px;
+    }
   </style>
 </head>
 
@@ -100,13 +108,17 @@
   <video id="video" autoplay muted playsinline></video>
 
   <button id="btnCapturar" onclick="capturarRostro()" disabled>
-    Iniciar verificación facial
+    Iniciar prueba de vida
   </button>
 
   <div id="estado">Preparando cámara...</div>
 
   <div class="paso" id="instruccion">
     Espera las instrucciones de la prueba de vida.
+  </div>
+
+  <div class="medidor" id="medidor">
+    Apertura de ojos: esperando cámara
   </div>
 
   <p class="nota">
@@ -127,6 +139,7 @@ const video = document.getElementById("video");
 const estado = document.getElementById("estado");
 const boton = document.getElementById("btnCapturar");
 const instruccion = document.getElementById("instruccion");
+const medidor = document.getElementById("medidor");
 
 const parametros = new URLSearchParams(window.location.search);
 
@@ -159,7 +172,7 @@ function mostrarInstruccion(texto) {
 
 
 /************************************************************
- VALIDAR SOLICITUD Y ORIGEN
+ VALIDAR SOLICITUD
 ************************************************************/
 
 function validarSolicitud() {
@@ -259,8 +272,6 @@ async function iniciar() {
 
     boton.disabled = false;
 
-    boton.textContent = "Iniciar prueba de vida";
-
     mostrar("Cámara lista. Presiona el botón para comenzar.");
 
     mostrarInstruccion(
@@ -301,7 +312,7 @@ async function detectarRostro() {
     .withFaceLandmarks();
 
   if (resultados.length === 0) {
-    throw new Error("No se detectó el rostro. Mira hacia la cámara.");
+    throw new Error("No se detectó ningún rostro. Mira hacia la cámara.");
   }
 
   if (resultados.length > 1) {
@@ -314,7 +325,7 @@ async function detectarRostro() {
 
 
 /************************************************************
- CALCULAR APERTURA DE LOS OJOS
+ MEDIR DISTANCIA ENTRE PUNTOS
 ************************************************************/
 
 function distanciaPuntos(a, b) {
@@ -325,6 +336,11 @@ function distanciaPuntos(a, b) {
   return Math.sqrt(dx * dx + dy * dy);
 
 }
+
+
+/************************************************************
+ CALCULAR APERTURA DE LOS OJOS
+************************************************************/
 
 function calcularEAR(puntos) {
 
@@ -345,16 +361,23 @@ function obtenerEAR(landmarks) {
   const ojoIzquierdo = puntos.slice(36, 42);
   const ojoDerecho = puntos.slice(42, 48);
 
-  return (
-    calcularEAR(ojoIzquierdo) +
-    calcularEAR(ojoDerecho)
-  ) / 2;
+  const earIzquierdo = calcularEAR(ojoIzquierdo);
+  const earDerecho = calcularEAR(ojoDerecho);
+
+  if (
+    !Number.isFinite(earIzquierdo) ||
+    !Number.isFinite(earDerecho)
+  ) {
+    return 0;
+  }
+
+  return (earIzquierdo + earDerecho) / 2;
 
 }
 
 
 /************************************************************
- MEDIR MOVIMIENTO HORIZONTAL DE LA CABEZA
+ MEDIR POSICIÓN DE NARIZ
 ************************************************************/
 
 function obtenerPosicionNariz(deteccion) {
@@ -373,7 +396,7 @@ function obtenerPosicionNariz(deteccion) {
 
 
 /************************************************************
- ESPERAR UN ROSTRO FRONTAL
+ POSICIÓN FRONTAL
 ************************************************************/
 
 async function obtenerPosicionInicial() {
@@ -411,7 +434,7 @@ async function obtenerPosicionInicial() {
         })
       );
 
-      if (variacion < 0.025) {
+      if (variacion < 0.035) {
         return promedio;
       }
 
@@ -427,50 +450,107 @@ async function obtenerPosicionInicial() {
 
 
 /************************************************************
- PRUEBA DE PARPADEO
+ PRUEBA DE PARPADEO CON CALIBRACIÓN
 ************************************************************/
 
 async function comprobarParpadeo() {
 
-  mostrar("Prueba de parpadeo");
+  mostrar("Calibrando apertura de los ojos...");
 
   mostrarInstruccion(
-    "PARPADEA una vez y vuelve a abrir los ojos."
+    "Mira al frente con los ojos abiertos durante unos segundos."
   );
 
-  const inicio = Date.now();
+  const muestras = [];
 
-  let ojosAbiertos = false;
-  let ojosCerrados = false;
+  const inicioCalibracion = Date.now();
 
-  while (Date.now() - inicio < 15000) {
+  while (Date.now() - inicioCalibracion < 2500) {
 
     const deteccion = await detectarRostro();
 
     const ear = obtenerEAR(deteccion.landmarks);
 
-    if (ear > 0.23 && !ojosCerrados) {
-      ojosAbiertos = true;
+    if (ear > 0.10 && ear < 0.60) {
+      muestras.push(ear);
     }
 
-    if (ojosAbiertos && ear < 0.19) {
-      ojosCerrados = true;
+    medidor.textContent =
+      "Calibración de apertura: " + ear.toFixed(3);
+
+    await esperar(100);
+
+  }
+
+  if (muestras.length < 8) {
+    throw new Error(
+      "No pudimos calibrar los ojos. Mejora la iluminación y mira de frente."
+    );
+  }
+
+  const promedioAbierto =
+    muestras.reduce((a, b) => a + b, 0) / muestras.length;
+
+  const umbralCerrado = Math.max(
+    0.10,
+    promedioAbierto * 0.72
+  );
+
+  const umbralAbierto = promedioAbierto * 0.88;
+
+  mostrar("Prueba de parpadeo");
+
+  mostrarInstruccion(
+    "Ahora parpadea naturalmente una vez."
+  );
+
+  const inicio = Date.now();
+
+  let cerrado = false;
+  let tiempoCerrado = 0;
+
+  while (Date.now() - inicio < 20000) {
+
+    const deteccion = await detectarRostro();
+
+    const ear = obtenerEAR(deteccion.landmarks);
+
+    medidor.textContent =
+      "Apertura de ojos: " + ear.toFixed(3) +
+      " | Referencia: " + promedioAbierto.toFixed(3);
+
+    if (ear < umbralCerrado) {
+
+      if (!cerrado) {
+        tiempoCerrado = Date.now();
+      }
+
+      cerrado = true;
+
     }
 
-    if (ojosCerrados && ear > 0.23) {
+    if (
+      cerrado &&
+      ear > umbralAbierto &&
+      Date.now() - tiempoCerrado >= 50
+    ) {
 
-      mostrar("Parpadeo detectado correctamente.");
+      mostrar("¡Parpadeo detectado correctamente!");
+
+      mostrarInstruccion(
+        "Prueba de parpadeo superada."
+      );
 
       return true;
 
     }
 
-    await esperar(150);
+    await esperar(100);
 
   }
 
   throw new Error(
-    "No detectamos el parpadeo. Intenta nuevamente con buena iluminación."
+    "No se detectó el parpadeo. Intenta nuevamente mirando de frente."
   );
 
 }
@@ -485,7 +565,7 @@ async function comprobarMovimiento(posicionInicial) {
   mostrar("Prueba de movimiento de cabeza");
 
   mostrarInstruccion(
-    "GIRA ligeramente la cabeza hacia un lado y luego regresa al frente."
+    "Gira ligeramente la cabeza hacia un lado y después regresa al frente."
   );
 
   const inicio = Date.now();
@@ -503,9 +583,7 @@ async function comprobarMovimiento(posicionInicial) {
     );
 
     if (diferencia > 0.12) {
-
       movimientoDetectado = true;
-
     }
 
     if (movimientoDetectado && diferencia < 0.055) {
@@ -516,7 +594,7 @@ async function comprobarMovimiento(posicionInicial) {
 
     }
 
-    await esperar(180);
+    await esperar(150);
 
   }
 
@@ -528,7 +606,7 @@ async function comprobarMovimiento(posicionInicial) {
 
 
 /************************************************************
- PRUEBA DE VIDA CON ORDEN ALEATORIO
+ PRUEBA DE VIDA
 ************************************************************/
 
 async function ejecutarPruebaVida() {
@@ -542,7 +620,6 @@ async function ejecutarPruebaVida() {
     "movimiento"
   ];
 
-  // Orden aleatorio en cada intento.
   if (Math.random() >= 0.5) {
     pruebas.reverse();
   }
@@ -565,17 +642,13 @@ async function ejecutarPruebaVida() {
 
   mostrar("Prueba de vida completada.");
 
-  mostrarInstruccion(
-    "Mantén el rostro de frente para completar la captura."
-  );
-
   return true;
 
 }
 
 
 /************************************************************
- CAPTURAR DESCRIPTOR DESPUÉS DE LA PRUEBA
+ CAPTURAR DESCRIPTOR
 ************************************************************/
 
 async function obtenerDescriptorFinal() {
@@ -635,10 +708,8 @@ async function capturarRostro() {
       throw new Error("La cámara todavía no está preparada.");
     }
 
-    // Ejecutar pruebas de vida.
     await ejecutarPruebaVida();
 
-    // Capturar descriptor solamente después de las pruebas.
     const descriptor = await obtenerDescriptorFinal();
 
     if (!window.opener || window.opener.closed) {
@@ -648,7 +719,7 @@ async function capturarRostro() {
     mostrar("Enviando información al sistema...");
 
     mostrarInstruccion(
-      "Verificación completada. Espera la respuesta del sistema."
+      "Verificación completada."
     );
 
     window.opener.postMessage({
@@ -683,7 +754,7 @@ async function capturarRostro() {
     mostrar("Verificación no completada: " + error.message);
 
     mostrarInstruccion(
-      "Intenta nuevamente. Asegúrate de tener buena iluminación."
+      "Intenta nuevamente con buena iluminación y mirando de frente."
     );
 
     console.error("Prueba facial:", error);
